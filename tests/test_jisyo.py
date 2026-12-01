@@ -128,6 +128,25 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(out.read_text(encoding='utf-8').splitlines()[-2:], ['きごう /記号/揮毫/', 'けんさく /検索/'])
             self.assertEqual(manifest['skk']['overlong_entry_pairs'], 2)
 
+    def test_skk_omits_kana_spellings_of_the_key(self):
+        rows = [('ari', 'ばずr', 'バズ'), ('ari', 'あるk', '歩'), ('ari', 'あるk', 'ある'), ('ari', 'あるk', 'アル'),
+                ('ari', 'あk', 'あ'),
+                ('nasi', 'abc', 'abc'), ('nasi', 'あんぱん', 'あんパン'), ('nasi', 'あんぱん', 'あんぱん'), ('nasi', 'あんぱん', 'アンパン'),
+                ('nasi', 'あんぱん', '餡パン'), ('nasi', 'こーひー', 'コーヒー'), ('nasi', 'こーひー', '珈琲'), ('nasi', 'こーひー', 'ｺｰﾋｰ'),
+                ('nasi', 'ばいおりん', 'ヴァイオリン'), ('nasi', 'ばいおりん', 'バイオリン'), ('nasi', 'へい', 'へい'),
+                ('nasi', 'へい', 'ヘイ'), ('nasi', 'へい', '塀'), ('nasi', 'ゔぁいおりん', 'ヴァイオリン')]
+        with tempfile.TemporaryDirectory() as d:
+            tsv = Path(d)/'input.tsv'
+            tsv.write_text(''.join('\t'.join(row) + '\n' for row in rows), encoding='utf-8')
+            Path(str(tsv)+'.manifest.json').write_text(json.dumps({'sources': []}))
+            out = Path(d)/'SKK-JISYO.test.utf8'
+            manifest = jisyo.export_skk(tsv, out)
+            body = [line for line in out.read_text(encoding='utf-8').splitlines() if not line.startswith(';')]
+            self.assertEqual(body, ['ばずr /バズ/', 'あるk /歩/アル/', 'abc /abc/', 'あんぱん /あんパン/餡パン/', 'こーひー /珈琲/ｺｰﾋｰ/',
+                                    'ばいおりん /ヴァイオリン/', 'へい /塀/'])
+            self.assertEqual(manifest['skk']['kana_spelling_pairs'], 9)
+            self.assertEqual(manifest['skk']['pairs'], 10)
+
     def test_download_retries_connection_failures_and_names_the_url(self):
         class Response(io.BytesIO):
             headers = {}
@@ -253,7 +272,7 @@ class ConversionTests(unittest.TestCase):
                                  'ari\tうごk\t動\nnasi\tかか\t書か\nnasi\tてすと\tテスト\n')
                 jisyo.export_skk(root/'skk.tsv', root/'SKK-JISYO.test')
                 text = (root/'SKK-JISYO.test').read_text()
-                self.assertIn(';; okuri-ari entries.\nかk /書/描/掛/欠/\nおおk /大/多/\nうごk /動/\n;; okuri-nasi entries.\nかか /書か/\nてすと /テスト/\n', text)
+                self.assertTrue(text.endswith(';; okuri-ari entries.\nかk /書/描/掛/欠/\nおおk /大/多/\nうごk /動/\n;; okuri-nasi entries.\nかか /書か/\n'))
                 self.assertEqual([e[:5] for e in jisyo.parse_skk(io.StringIO(text), Counter())][:3],
                                  [('かk', '書', '', 'ari', 'skk'), ('かk', '描', '', 'ari', 'skk'), ('かk', '掛', '', 'ari', 'skk')])
 

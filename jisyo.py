@@ -384,6 +384,10 @@ def hiragana(text):
     return ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in text)
 
 
+def katakana(text):
+    return ''.join(chr(ord(c) + 0x60) if 'ぁ' <= c <= 'ゖ' else c for c in text)
+
+
 def okuri_split(surface, reading):
     """(stem reading, stem, okurigana) of an inflected form: the stem ends with its last non-kana character (normally
     kanji) and the trailing kana must end the reading; None without okurigana, for all-kana words or misaligned kana."""
@@ -990,6 +994,20 @@ def joins_previous(char):
             or 0xE0020 <= code <= 0xE007F)
 
 
+# SKK keys spelled in hiragana (and the long vowel mark) only, the keys whose kana spellings SKK types without conversion.
+KANA_KEY = re.compile('[ぁ-ゖー]+')
+
+
+def kana_spelling(kind, key, value):
+    """The candidate is the key itself in hiragana, or (okuri-nasi) the key turned into katakana character by character
+    (こーひー -> コーヒー). SKK enters both without the dictionary: confirm the hiragana, or q for katakana. Spellings that differ
+    from the key (ばいおりん -> ヴァイオリン, small kana or long vowels), kanji and hiragana-katakana mixes (あんパン) stay.
+    Okuri-ari: only a hiragana stem (あるk -> ある) gives the plain kana word; a katakana stem with hiragana okurigana
+    (ばずr -> バズ + る) is a mix SKK cannot type in one mode, so it stays."""
+    stem = key[:-1] if kind == 'ari' else key
+    return bool(KANA_KEY.fullmatch(stem)) and (value == stem or kind == 'nasi' and value == katakana(stem))
+
+
 def export_skk(tsv, output, release_headers=()):
     """UTF-8 SKK dictionary from export_skk_tsv order; plain candidates only."""
     output = Path(output)
@@ -1033,6 +1051,8 @@ def export_skk(tsv, output, release_headers=()):
                     stats['unsupported_key_pairs'] += 1
                 elif not valid_candidate(value):
                     stats['unsafe_candidate_pairs'] += 1
+                elif kana_spelling(kind, key, value):
+                    stats['kana_spelling_pairs'] += 1
                 elif value in candidates:
                     stats['duplicate_pairs'] += 1
                 elif size + len(value) + 1 > SKK_ENTRY_CHARS:
@@ -1064,8 +1084,10 @@ def export_skk(tsv, output, release_headers=()):
                                     'signals, when that comes before the per-source default and the surface has no such signal or skk-l candidate under '
                                     'another reading; then per-source defaults; JMdict forms tagged only '
                                     'irregular/rare/outdated after the defaults; katakana spellings of the key without JMdict/Mozc evidence after other words, '
-                                    'ASCII after those, kana-identical candidates last); not measured usage frequency; use after personal/base SKK dictionaries',
-                    exclusions='unrepresentable plain SKK keys/candidates omitted; no Lisp expressions emitted; JMdict search-only forms (sK/sk) omitted')
+                                    'ASCII after those); not measured usage frequency; use after personal/base SKK dictionaries',
+                    exclusions='unrepresentable plain SKK keys/candidates omitted; no Lisp expressions emitted; JMdict search-only forms (sK/sk) omitted; '
+                               'candidates equal to their key in hiragana, or in katakana character by character, omitted (okuri-ari: hiragana stems '
+                               'only), as SKK types them without conversion; kana spellings differing from the key and kana mixes kept')
     write_json(str(output) + '.manifest.json', manifest)
     print(f"exported SKK: {dict(stats)}", flush=True)
     return manifest
