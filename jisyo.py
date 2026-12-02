@@ -236,6 +236,23 @@ def supported(reading):
     return bool(reading) and all(' ' <= c <= '~' or 'ぁ' <= c <= 'ゖ' or c == 'ー' for c in reading)
 
 
+# (concat "...") of string literals only: what SKK dictionaries write for text with '/' or ';' (escaped as \057, \073).
+CONCAT = re.compile(r'\(concat(?: "(?:[^"\\/;]|\\.)*")+\)')
+# A word in parentheses that cannot be a Lisp call: (株), (笑).
+PARENTHESIZED = re.compile(r'\([^\x00-\x7f()][^()/;]*\)')
+
+
+def concat(text):
+    """text as an SKK (concat "...") candidate, with the characters SKK lines and naive readers break on escaped."""
+    return '(concat "' + ''.join({'\\': '\\\\', '"': '\\"', '/': '\\057', ';': '\\073', '(': '\\050', ')': '\\051'}.get(c, c)
+                                 for c in text) + '")'
+
+
+def skk_key(key):
+    """A key an SKK dictionary line can hold: no whitespace or control characters, not a ';' comment."""
+    return bool(key) and not key.startswith(';') and not any(c.isspace() or unicodedata.category(c) in ('Cc', 'Cs') for c in key)
+
+
 def parse_skk(stream, stats):
     okuri = False
     for line in stream:
@@ -249,9 +266,9 @@ def parse_skk(stream, stats):
         if not sep or not rest.startswith('/') or not rest.endswith('/'):
             stats['skk_malformed_entry'] += 1
             continue
-        # SKK numbers are templates, not literal readings; okuri keys belong to the okuri-ari section.
-        if '#' in key or not okuri and re.search('[ぁ-ゖー][a-z]$', key):
-            stats['skk_template_entry'] += 1
+        # Okuri keys belong to the okuri-ari section.
+        if not okuri and re.search('[ぁ-ゖー][a-z]$', key):
+            stats['skk_misplaced_okuri_entry'] += 1
             continue
         if okuri and not re.search('[ぁ-ゖー][a-z]$', key):
             stats['skk_malformed_entry'] += 1
@@ -262,8 +279,21 @@ def parse_skk(stream, stats):
         rescued = '/(' in rest or '/[' in rest
         if rescued:
             stats['skk_expression_entry'] += 1
+        # Numeric entries (#ばん /#1番/#0番/): the IME replaces the digits typed with '#' to look them up and fills the
+        # number into the candidate's #0-#9; SKK only, since a search key with '#' means nothing to Migemo.
+        number = '#' in key
+        if number:
+            stats['skk_number_entry'] += 1
         depth, block = 0, False
         for candidate in rest[1:-1].split('/'):
+            if not depth and not block:
+                surface = candidate.split(';', 1)[0]
+                # Strings in (concat "I\057O") and parenthesized words such as (株) are text, not programs: kept, written
+                # as (concat "...") for SKK only (the IME decodes it; '/' and ';' cannot be in a candidate otherwise).
+                if (CONCAT.fullmatch(surface) or PARENTHESIZED.fullmatch(surface)) and ('#' not in surface or number):
+                    stats['skk_concat_candidate'] += 1
+                    yield Entry(key, surface if CONCAT.fullmatch(surface) else concat(surface), '', 'ari' if okuri else 'nasi', 'skk')
+                    continue
             if depth or candidate.startswith('('):
                 depth = max(depth + candidate.count('(') - candidate.count(')'), 0)
                 stats['skk_expression_candidate'] += 1
@@ -273,10 +303,10 @@ def parse_skk(stream, stats):
                 stats['skk_expression_candidate'] += 1
                 continue
             surface = candidate.split(';', 1)[0]
-            if not surface or surface.startswith(('(', '[', ']')) or '#' in surface:
+            if not surface or surface.startswith(('(', '[', ']')) or '#' in surface and not number:
                 stats['skk_special_candidate'] += 1
                 continue
-            yield Entry(key, surface, '', 'ari' if okuri else 'nasi', 'skk' if okuri or rescued else 'all')
+            yield Entry(key, surface, '', 'ari' if okuri else 'nasi', 'skk' if okuri or rescued or number else 'all')
 
 
 class Prefixed:
@@ -599,7 +629,13 @@ def ingest(sources):
                     reading = search_key(reading)
                     if reading != normalized:
                         stats['separator_joined_pairs'] += 1
-                    if reading == '*' or not supported(reading):
+                    # SKK keys are looked up as typed (GHQ, Knuth, 「, ぐるーう゛かん): keep the key verbatim for SKK output
+                    # besides the normalized search key, which may be unsupported (「 is a separator) or another key (ghq).
+                    if source.get('format') == 'skk' and reading != original_reading and skk_key(original_reading):
+                        stats['skk_verbatim_key_pairs'] += 1
+                        batch.append((original_reading, surface, source['id'], kind, 'skk', rank, cost, pri, pos,
+                                      original_reading, inf, confidence))
+                    if reading == '*' and source.get('format') != 'skk' or not supported(reading):
                         stats['unsupported_reading'] += 1
                         continue
                 if not surface or surface == '*' or any(unicodedata.category(c) in ('Cc', 'Cs') for c in surface):
@@ -1017,12 +1053,13 @@ def export_skk(tsv, output, release_headers=()):
     previous = None
     candidates = []
     size = 0
+    # Keys end at the first space, so '/', '[' and '#' are fine in them (SKK-JISYO.L has '/', '[[' and the numeric '#ばん').
     def valid_key(kind, key):
-        return (key and not any(c.isspace() or c in '/;#[]' for c in key) and not key.startswith(';')
-                and bool(re.search('[ぁ-ゖー][a-z]$', key)) == (kind == 'ari'))
-    def valid_candidate(value):
-        return (value and not any(c in value for c in '/;#[]')
-                and not value.startswith('(') and not joins_previous(value[0]))
+        return skk_key(key) and bool(re.search('[ぁ-ゖー][a-z]$', key)) == (kind == 'ari')
+    # '#' in a candidate is a number field (#1) of a numeric entry, so it is kept only under a key with '#'.
+    def valid_candidate(key, value):
+        return (value and ('#' in key or '#' not in value) and not joins_previous(value[0])
+                and (CONCAT.fullmatch(value) or not any(c in value for c in '/;[]') and not value.startswith('(')))
     try:
         with open(tsv, encoding='utf-8') as source, tmp.open('w', encoding='utf-8', newline='\n') as dest:
             dest.write(';; -*- mode: fundamental; coding: utf-8 -*-\n'
@@ -1049,7 +1086,7 @@ def export_skk(tsv, output, release_headers=()):
                     previous = kind, key
                 if not valid_key(kind, key):
                     stats['unsupported_key_pairs'] += 1
-                elif not valid_candidate(value):
+                elif not valid_candidate(key, value):
                     stats['unsafe_candidate_pairs'] += 1
                 elif kana_spelling(kind, key, value):
                     stats['kana_spelling_pairs'] += 1

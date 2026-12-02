@@ -45,12 +45,14 @@ class ConversionTests(unittest.TestCase):
         E = jisyo.Entry
         self.assertEqual(list(jisyo.parse_skk(io.StringIO(source), stats)),
                          [E('かk', '書', '', 'ari', 'skk'), E('かk', '描', '', 'ari', 'skk'), E('>わたs', '渡', '', 'ari', 'skk'),
-                          E('けんさく', '検索', ''), E('けんさく', '研削', ''),
+                          E('#かk', '#1書', '', 'ari', 'skk'),
+                          E('けんさく', '検索', ''), E('けんさく', '研削', ''), E('#かい', '第#0回', '', 'nasi', 'skk'),
                           E('てすと', 'テスト', '', 'nasi', 'skk'), E('てすと', '試験', '', 'nasi', 'skk'),
                           E('あんぜん', '安全', '')])
-        self.assertEqual(stats['skk_okuri_entry'], 2)
+        self.assertEqual(stats['skk_okuri_entry'], 3)
         self.assertEqual(stats['skk_malformed_entry'], 1)
-        self.assertEqual(stats['skk_template_entry'], 3)
+        self.assertEqual(stats['skk_number_entry'], 2)
+        self.assertEqual(stats['skk_misplaced_okuri_entry'], 1)
         self.assertEqual(stats['skk_expression_entry'], 2)
         self.assertEqual(stats['skk_expression_candidate'], 11)
 
@@ -223,6 +225,43 @@ class ConversionTests(unittest.TestCase):
                     jisyo.ingest(sources)
                 self.assertEqual(jisyo.digest(root/'db.sqlite'), original)
 
+    def test_skk_number_and_verbatim_keys_reach_skk_output_only(self):
+        # SKK-JISYO.L keys are looked up as typed: numeric (#ばん), upper case ASCII (GHQ), separators (「), う゛.
+        source = ''';; okuri-ari entries.
+;; okuri-nasi entries.
+#ばん /#1番/#0番/
+GHQ /総司令部/
+Knuth /クヌース/
+「 /『/
+ぐるーう゛かん /グルーヴ感/
+[[ /『/
+しーしゃーぷ /C#/
+io /入出力/(concat "I\\057O")/
+かぶ /株/(株)/
+* /＊/
+'''
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'raw/skk-l').mkdir(parents=True)
+            (root/'raw/skk-l/source').write_text(source)
+            sources = [dict(id='skk-l', format='skk', encoding='utf-8', sha256=jisyo.digest(root/'raw/skk-l/source'), notice_files=[])]
+            with patch.multiple(jisyo, DB=root/'db.sqlite', CACHE=root/'raw', ROOT=root):
+                jisyo.ingest(sources)
+                jisyo.export(None, root/'migemo.tsv')
+                jisyo.export_skk_tsv(None, root/'skk.tsv')
+                jisyo.export_skk(root/'skk.tsv', root/'SKK-JISYO.test.utf8')
+            migemo = (root/'migemo.tsv').read_text()
+            self.assertNotIn('#', migemo)
+            self.assertIn('ghq\t総司令部\n', migemo)
+            lines = [l for l in (root/'SKK-JISYO.test.utf8').read_text().splitlines() if not l.startswith(';')]
+            for line in ['#ばん /#1番/#0番/', 'GHQ /総司令部/', 'Knuth /クヌース/', '「 /『/', 'ぐるーう゛かん /グルーヴ感/', '[[ /『/',
+                         'ghq /総司令部/', 'knuth /クヌース/', 'io /入出力/(concat "I\\057O")/', 'かぶ /株/(concat "\\050株\\051")/',
+                         '* /＊/']:
+                self.assertIn(line, lines)
+            self.assertEqual(lines, sorted(lines))
+            # '#' is a number field only under a numeric key.
+            self.assertFalse(any(l.startswith('しーしゃーぷ ') for l in lines))
+
     def test_ingest_keeps_rank_lowest_cost_first_pri_and_widest_scope(self):
         E = jisyo.Entry
         parsed = [E('あ', '亜', 'p1', cost=50), E('い', '以', '', scope='skk'), E('あ', '亜', 'p2', cost=10, pri='news1'),
@@ -269,10 +308,10 @@ class ConversionTests(unittest.TestCase):
                 jisyo.export_skk_tsv(None, root/'skk.tsv')
                 self.assertEqual((root/'skk.tsv').read_text(),
                                  'ari\tかk\t書\nari\tかk\t描\nari\tかk\t掛\nari\tかk\t欠\nari\tおおk\t大\nari\tおおk\t多\n'
-                                 'ari\tうごk\t動\nnasi\tかか\t書か\nnasi\tてすと\tテスト\n')
+                                 'ari\tうごk\t動\nnasi\tかか\t書か\nnasi\tてすと\t(concat "x")\nnasi\tてすと\tテスト\n')
                 jisyo.export_skk(root/'skk.tsv', root/'SKK-JISYO.test')
                 text = (root/'SKK-JISYO.test').read_text()
-                self.assertTrue(text.endswith(';; okuri-ari entries.\nかk /書/描/掛/欠/\nおおk /大/多/\nうごk /動/\n;; okuri-nasi entries.\nかか /書か/\n'))
+                self.assertTrue(text.endswith(';; okuri-ari entries.\nかk /書/描/掛/欠/\nおおk /大/多/\nうごk /動/\n;; okuri-nasi entries.\nかか /書か/\nてすと /(concat "x")/\n'))
                 self.assertEqual([e[:5] for e in jisyo.parse_skk(io.StringIO(text), Counter())][:3],
                                  [('かk', '書', '', 'ari', 'skk'), ('かk', '描', '', 'ari', 'skk'), ('かk', '掛', '', 'ari', 'skk')])
 
