@@ -189,7 +189,7 @@ SKK-JISYO.Lなどの送りあり項目はSKK形式の入力にしかないため
 
 ## GitHub Releasesによる配布（Pages不要）
 
-`.github/workflows/dictionaries.yml` は、`main`へのpush、毎日03:17 JST相当（GitHub側で遅延する場合あり）と手動実行に対応します。最新データの取得→取り込み→4種類の辞書の生成→RustMigemo全件読み戻し→ソースと告知の梱包→SHA-256確認を行います。すべて成功した場合だけ公開工程へ進みます。
+`.github/workflows/dictionaries.yml` は、`main`へのpush、毎週日曜03:17 JST相当（GitHub側で遅延する場合あり）と手動実行に対応します。最新データの取得→取り込み→4種類の辞書の生成→RustMigemo全件読み戻し→ソースと告知の梱包→SHA-256確認を行います。すべて成功した場合だけ公開工程へ進みます。
 
 | Profile | 内容 | RustMigemo asset | SKK asset |
 | --- | --- | --- | --- |
@@ -215,7 +215,7 @@ python3 scripts/release.py --output dist/release-next --tag dict-example --modif
 1. `main`へpushすると、テストと辞書生成が自動実行され、辞書の全検証成功後にReleaseを公開します。
 2. 手動実行も可能です。Actionsの「Build and release dictionaries」で `publish=false` を選ぶと公開せず生成物を確認できます。
 3. `publish=true` で実行すると、全成果物をdraft Releaseへアップロードし、成功後に公開してLatestに指定します。
-4. 毎日の自動公開には、Repository Settings → Secrets and variables → Actions → Variables に `PUBLISH_DICTIONARIES=true` を設定します。未設定でも毎日の生成・7日保持のActions artifact保存は行いますが、Releaseの公開はしません。
+4. 毎週の自動公開には、Repository Settings → Secrets and variables → Actions → Variables に `PUBLISH_DICTIONARIES=true` を設定します。未設定でも毎週の生成・7日保持のActions artifact保存は行いますが、Releaseの公開はしません。
 
 カスタムPATは不要で、標準の `GITHUB_TOKEN` を公開jobだけ `contents: write` にします。組織のポリシー等が書き込みを制限している場合はそちらの設定も必要です。PR用のCIはテストのみで、外部データの取得やRelease作成を行いません。ActionsはコミットSHAで固定しています。
 
