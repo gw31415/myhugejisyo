@@ -124,7 +124,7 @@ __all__ = [
 
 # Resolve overrides at call time for scripts and tests that configure jisyo directly.
 def download(source, refresh=False):
-    return upstream.download(source, refresh, cache=CACHE, request=request)
+    return upstream.download_or_release_copy(source, refresh, cache=CACHE, request=request)
 
 
 def rows(source, stats):

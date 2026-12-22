@@ -55,7 +55,7 @@ def archive_sources(output, sources, stage, profiles):
     for source in archive_lock:
         folder = stage/'data/raw'/source['id']
         folder.mkdir(parents=True)
-        if source['id'] == 'jmed':
+        if source['format'] == 'jmed':
             # Only accepted vocabulary is licensed here; omit unrelated medical codes.
             jisyo.export(['jmed'], folder/'source')
             source['materialized_from'] = {k: source[k] for k in ('url', 'sha256', 'format', 'bytes', 'fetched_at')}

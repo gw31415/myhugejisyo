@@ -1,14 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
+import hashlib
 import io
+import os
 import sqlite3
 import json
+import tarfile
 import tempfile
 import unittest
+import urllib.error
 from collections import Counter
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 import jisyo
+import sources
+
+
+class Response(io.BytesIO):
+    headers = {}
 
 
 class ConversionTests(unittest.TestCase):
@@ -150,8 +161,6 @@ class ConversionTests(unittest.TestCase):
             self.assertEqual(manifest['skk']['pairs'], 10)
 
     def test_download_retries_connection_failures_and_names_the_url(self):
-        class Response(io.BytesIO):
-            headers = {}
         source = dict(id='jmdict', url='https://example.invalid/JMdict_e.gz', notices=[])
         with tempfile.TemporaryDirectory() as d, patch.object(jisyo, 'CACHE', Path(d)), patch.object(jisyo.time, 'sleep') as sleep:
             with patch.object(jisyo, 'request', side_effect=[TimeoutError('timed out'), OSError('reset'), Response(b'data')]):
@@ -160,6 +169,72 @@ class ConversionTests(unittest.TestCase):
             with patch.object(jisyo, 'request', side_effect=TimeoutError('timed out')):
                 with self.assertRaisesRegex(RuntimeError, 'jmdict: cannot download https://example.invalid/JMdict_e.gz'):
                     jisyo.download(dict(source), refresh=True)
+
+    @staticmethod
+    def archive(files):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:gz') as tar:
+            for name, content in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                tar.addfile(info, io.BytesIO(content))
+        return data.getvalue()
+
+    def test_download_takes_the_vocabulary_and_its_notice_from_a_pinned_archive(self):
+        files = {'other.tsv': b'x', 'medical.tsv': 'しんきんこうそく\t心筋梗塞\n'.encode(), 'UPSTREAM_NOTICES/jmed/README.pdf': b'CC BY 4.0'}
+        sha = {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}
+        source = dict(id='jmed', format='reading-tsv', url='https://example.invalid/medical.tar.gz', member='medical.tsv',
+                      sha256=sha['medical.tsv'], notices=[], notice_files=[
+                          dict(url='https://example.invalid/medical.tar.gz', member='UPSTREAM_NOTICES/jmed/README.pdf',
+                               file='README.pdf', sha256=sha['UPSTREAM_NOTICES/jmed/README.pdf'])])
+        with tempfile.TemporaryDirectory() as d, patch.object(jisyo, 'CACHE', Path(d)):
+            with patch.object(jisyo, 'request', side_effect=lambda url: Response(self.archive(files))):
+                for _ in range(2):  # the second run finds the file in the cache and still completes the record
+                    fetched = jisyo.download(dict(source), refresh=True)
+                    self.assertEqual(fetched['bytes'], len(files['medical.tsv']))
+                    self.assertIn('fetched_at', fetched)
+                self.assertEqual((Path(d)/'jmed/README.pdf').read_bytes(), b'CC BY 4.0')
+                self.assertEqual([e[:2] for e in jisyo.rows(fetched, Counter())], [('しんきんこうそく', '心筋梗塞')])
+            with patch.object(jisyo, 'request', side_effect=lambda url: Response(self.archive(dict(files, **{'medical.tsv': b'changed'})))):
+                with self.assertRaisesRegex(ValueError, 'jmed: upstream changed'):
+                    jisyo.download(dict(source), refresh=True)
+
+    def test_unreachable_jmdict_reuses_a_recent_release_copy_only(self):
+        url = 'https://example.invalid/JMdict_e.gz'
+
+        def request(address, *, days, content=b'dictionary'):
+            if address == url:
+                raise TimeoutError('timed out')
+            receipt = dict(id='jmdict', url=url, version='old snapshot', bytes=10, sha256=hashlib.sha256(b'dictionary').hexdigest(),
+                           fetched_at=(datetime.now(timezone.utc) - timedelta(days=days)).isoformat(),
+                           notice_files=[dict(url='https://example.invalid/licence', file='notice-0.txt', sha256=hashlib.sha256(b'terms').hexdigest())])
+            return Response(self.archive({'data/raw/jmdict/notice-0.txt': b'terms', 'data/raw/jmdict/receipt.json': json.dumps(receipt).encode(),
+                                          'data/raw/jmdict/source': content, 'data/raw/jmnedict/source': b'names'}))
+        source = dict(id='jmdict', url=url, version='today', notices=[])
+        with tempfile.TemporaryDirectory() as d, patch.object(jisyo, 'CACHE', Path(d)), patch.object(jisyo.time, 'sleep'):
+            with patch.object(jisyo, 'request', side_effect=partial(request, days=20)):
+                self.assertEqual(jisyo.download(dict(source), refresh=True)['version'], 'old snapshot')
+                self.assertEqual((Path(d)/'jmdict/source').read_bytes(), b'dictionary')
+                with self.assertRaisesRegex(RuntimeError, 'skk-l: cannot download'):  # other sources keep failing
+                    jisyo.download(dict(source, id='skk-l'), refresh=True)
+                with self.assertRaisesRegex(RuntimeError, 'timed out$'):  # nor is a locked version replaced
+                    jisyo.download(dict(source, sha256='0' * 64))
+            for changed in [dict(days=31), dict(days=20, content=b'damaged')]:
+                with patch.object(jisyo, 'request', side_effect=partial(request, **changed)):
+                    with self.assertRaisesRegex(RuntimeError, 'timed out; no usable release copy'):
+                        jisyo.download(dict(source), refresh=True)
+
+    def test_catalog_requests_send_the_token_to_the_github_api_only_and_do_not_retry_a_missing_page(self):
+        with patch.dict(os.environ, GITHUB_TOKEN='secret'), patch.object(sources.urllib.request, 'urlopen') as urlopen:
+            for url in ['https://api.github.com/repos/a/b', 'https://github.com/a/b', 'https://api.github.com.example.invalid/']:
+                sources.request(url)
+            self.assertEqual([c.args[0].get_header('Authorization') for c in urlopen.call_args_list], ['Bearer secret', None, None])
+        missing = urllib.error.HTTPError('https://example.invalid/', 404, 'Not Found', {}, None)
+        with patch.object(sources.time, 'sleep') as sleep:
+            with self.assertRaisesRegex(RuntimeError, '404'):
+                sources.fetch('https://example.invalid/', request=Mock(side_effect=missing))
+            sleep.assert_not_called()
+            self.assertEqual(sources.fetch('https://example.invalid/', request=Mock(side_effect=[OSError('reset'), Response(b'{}')])), b'{}')
 
     def test_materialized_vocabulary_input(self):
         with tempfile.TemporaryDirectory() as d:

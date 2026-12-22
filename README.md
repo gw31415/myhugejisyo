@@ -31,7 +31,7 @@ cargo run --release --locked -- query dist/migemo-compact-dict kensaku 検索
 | `sudachi-small`, `sudachi-core`, `sudachi-notcore` | [SudachiDict](https://github.com/WorksApplications/SudachiDict)：3ファイル全部でfull | Apache-2.0＋UniDic等のLEGAL |
 | `jawiki` | [jawiki-kana-kanji-dict](https://github.com/tokuhirom/jawiki-kana-kanji-dict)：Wikipediaの新語・百科事典語彙 | 作者はMITと説明。Wikipedia抽出の判断をREADMEに記載 |
 | `jmdict`, `jmnedict` | [EDRDG](https://www.edrdg.org/)：一般語・異表記・人名等 | [CC BY-SA 4.0と告知](https://www.edrdg.org/edrdg/licence.html) |
-| `jmed` | [NAIST JMED-DICT mini](https://sociocom.naist.jp/download/jmed-dict-mini/)：医学・医薬品・身体部位 | CC BY 4.0。本実装は出現形・出現形よみのみ利用 |
+| `jmed` | [NAIST JMED-DICT mini](https://sip3-d2.naist.jp/jmed-dict.html) v1.1.2：医学・医薬品・身体部位 | CC BY 4.0。本実装は出現形・出現形よみのみ利用 |
 | `mozc-00`〜`mozc-09` | [Mozc](https://github.com/google/mozc)のOSS辞書 `dictionary00.txt`〜`09.txt`：単語コスト。**SKK送りなし候補の並べ替えだけに使い、語彙は追加しません** | BSD-3-Clause＋IPAdic（NAIST）・ICOTの条件、沖縄辞書（Public Domain） |
 | `clickstream` | [Wikipedia Clickstream](https://meta.wikimedia.org/wiki/Research:Wikipedia_clickstream)の日本語版月次ファイル `clickstream-jawiki-YYYY-MM.tsv.gz`：記事名ごとのクリック数。**SKK送りなし候補の並べ替えだけに使い、語彙は追加しません** | [CC0](https://dumps.wikimedia.org/other/clickstream/readme.html)（Wikimedia Analyticsのデータセット） |
 
@@ -54,6 +54,12 @@ python3 jisyo.py list
 JMdict等は同じURLが更新されます。古いスナップショットが手元になく、配布元も古いデータを提供しない場合、ロックと同一の再取得はできません。その場合は黙って最新版に差し替えず失敗します。完全再現には `data/raw/` とロックを一緒に保管してください。`--update` は明示的な版の切替です。
 
 SKK辞書とMozcは `fetch --update` でそれぞれmasterの最新コミットを選び、そのコミットのraw URLに固定します。Clickstreamは https://dumps.wikimedia.org/other/clickstream/ の一覧から日本語版ファイルが公開済みの最新月を選びます（月のディレクトリは各言語のファイルより先に作られるため、最新月に `clickstream-jawiki-YYYY-MM.tsv.gz` がなければ前月を使います）。SudachiのCSVレイアウトは20260723形式を対象としています。将来版でURL・形式が変わった場合はエラーにして変換処理の確認を求めます。
+
+JMED-DICT miniは、配布元がアンケートへの回答後にだけダウンロード先を示す形に変わり、自動では取得できません。そのため `fetch --update` でも更新せず、最後に原本から作ったRelease（`dict-46834464413-1`）の読み・表記TSVと原告知を、ハッシュを固定して使います。原本ZIPのハッシュは `materialized_from` に残します。新しい版が出たときは、手で取得したZIPから作り直して `sources.py` の `JMED_ARCHIVE` と各ハッシュを差し替えます。
+
+JMdict・JMnedictの配布元に再試行してもつながらないときは、最新のReleaseに入っている元データを使って続けます。取得から30日を過ぎたものは使わず失敗します。使った版と取得日はロックと `SOURCES.md` に残り、Actionsの実行結果には警告が出ます。
+
+GitHub APIは環境変数 `GITHUB_TOKEN` があれば認証して呼びます（未認証の上限はIPアドレスごとに毎時60回で、Actionsのrunnerでは他の利用者と共有になるため）。トークンは `api.github.com` 以外へ送りません。
 
 ## 出典を選んで生成
 
@@ -198,7 +204,7 @@ SKK-JISYO.Lなどの送りあり項目はSKK形式の入力にしかないため
 | edrdg | JMdict＋JMnedict | `migemo-compact-dict-edrdg` | `SKK-JISYO.myhugejisyo-edrdg.utf8` |
 | medical | JMED-DICT mini | `migemo-compact-dict-medical` | `SKK-JISYO.myhugejisyo-medical.utf8` |
 
-各profileの `*-dictionaries.tar.gz` には、両辞書・編集可能なTSV・出典manifest・今回取得した出典の告知・ライセンス本文を含めます。`dictionary-sources.tar.gz` には固定版の元データ、生成スクリプト、ロックファイルを含めます。ただしJMEDは外部医療コードを再配布しないよう、採用した読み・表記だけのTSVへ置換しています。アーカイブ内のロックはそのTSVのハッシュを持ち、原本のハッシュも `materialized_from` に記録します。これでオフライン取り込みと同一語彙の再生成が可能です。all/coreの `dictionary-sources.tar.gz` にはClickstreamの原ファイル（約87 MB、圧縮済み）もそのまま入ります。バイナリ単独URLから取得する場合も対応するbundleの告知・利用条件を確認してください。各配布版に `CHANGES.md`・`THIRD_PARTY_NOTICES.md`・`UPSTREAM_NOTICES/`・`RELEASE.json`・`SOURCES.md` を生成します。対応ソースにはさらに編集用TSV（RustMigemo用 `editable/<profile>.tsv` とSKK用 `editable/<profile>.skk.tsv`）、単語ごとの出典・原読み、Rust依存ソース（vendor）、`BUILD.md` とオフライン再生成スクリプトを含めます。ソースへの案内は同じReleaseタグに固定されます。実際のアーカイブ全ファイルとライセンス参照を検証し、対応ソースから全profileをオフライン再生成して元の辞書とハッシュが一致した場合だけ公開工程へ進みます。
+各profileの `*-dictionaries.tar.gz` には、両辞書・編集可能なTSV・出典manifest・今回取得した出典の告知・ライセンス本文を含めます。`dictionary-sources.tar.gz` には固定版の元データ、生成スクリプト、ロックファイルを含めます。ただしJMEDは外部医療コードを再配布しないよう、採用した読み・表記だけのTSVです。ロックはそのTSVのハッシュを持ち、原本のハッシュも `materialized_from` に記録します。これでオフライン取り込みと同一語彙の再生成が可能です。all/coreの `dictionary-sources.tar.gz` にはClickstreamの原ファイル（約87 MB、圧縮済み）もそのまま入ります。バイナリ単独URLから取得する場合も対応するbundleの告知・利用条件を確認してください。各配布版に `CHANGES.md`・`THIRD_PARTY_NOTICES.md`・`UPSTREAM_NOTICES/`・`RELEASE.json`・`SOURCES.md` を生成します。対応ソースにはさらに編集用TSV（RustMigemo用 `editable/<profile>.tsv` とSKK用 `editable/<profile>.skk.tsv`）、単語ごとの出典・原読み、Rust依存ソース（vendor）、`BUILD.md` とオフライン再生成スクリプトを含めます。ソースへの案内は同じReleaseタグに固定されます。実際のアーカイブ全ファイルとライセンス参照を検証し、対応ソースから全profileをオフライン再生成して元の辞書とハッシュが一致した場合だけ公開工程へ進みます。
 
 ローカルで配布物を準備するには（ネットワーク公開は行いません）：
 

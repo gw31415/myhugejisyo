@@ -584,26 +584,40 @@
     },
     {
       "id": "jmed",
-      "format": "jmed",
-      "url": "https://sociocom.naist.jp/download/jmed-dict-mini/?wpdmdl=6526&refresh=6ab41495389ab1790186645",
-      "version": "version recorded in ZIP member names",
+      "format": "reading-tsv",
+      "url": "https://github.com/gw31415/myhugejisyo/releases/download/dict-46834464413-1/medical-dictionaries.tar.gz",
+      "version": "JMED-DICT-mini v1.1.2 (2025-04-30)",
       "license": "CC-BY-4.0 (reading/surface only)",
-      "homepage": "https://sociocom.naist.jp/download/jmed-dict-mini/",
-      "notices": [
-        "https://sociocom.naist.jp/download/jmed-dict-mini/"
-      ],
+      "homepage": "https://sip3-d2.naist.jp/jmed-dict.html",
+      "notices": [],
       "attribution": "NAIST Social Computing Lab., JMED-DICT working group",
-      "sha256": "2784c46993085e44eb31cefe1517b3bd3c3754022b9a7389032d6b60299cff7e",
-      "bytes": 19757273,
-      "fetched_at": "2026-09-23T18:04:22.285249+00:00",
-      "last_modified": null,
+      "member": "medical.tsv",
+      "sha256": "4bd2cd27fd8527410946bcadd0d2880a00d9f287ca50fa1f1949959c662aec78",
       "notice_files": [
         {
-          "url": "https://sociocom.naist.jp/download/jmed-dict-mini/",
+          "url": "https://github.com/gw31415/myhugejisyo/releases/download/dict-46834464413-1/medical-dictionaries.tar.gz",
+          "member": "UPSTREAM_NOTICES/jmed/README.pdf",
+          "file": "README.pdf",
+          "sha256": "97b8abfcb830cd4858fb7e8a778ebb968b1a1551cf0258d06fe0caff7d77fbc3"
+        },
+        {
+          "url": "https://github.com/gw31415/myhugejisyo/releases/download/dict-46834464413-1/medical-dictionaries.tar.gz",
+          "member": "UPSTREAM_NOTICES/jmed/notice-0.txt",
           "file": "notice-0.txt",
-          "sha256": "8c0f8a4d79d7af193cdaf8dbc48443404864ffddede89eda382ffd9c199f70e5"
+          "sha256": "66a1facb838395863cf6a21676d3d0a0787a56263b468d412aaac475400e1b1b"
         }
-      ]
+      ],
+      "materialized_from": {
+        "url": "https://sociocom.naist.jp/download/jmed-dict-mini/",
+        "format": "jmed",
+        "bytes": 19757273,
+        "sha256": "2784c46993085e44eb31cefe1517b3bd3c3754022b9a7389032d6b60299cff7e",
+        "fetched_at": "2026-12-02T07:40:07.181014+00:00"
+      },
+      "materialization": "Accepted normalized reading/surface pairs only; no external medical codes",
+      "bytes": 8485089,
+      "fetched_at": "2026-12-22T08:46:56.162010+00:00",
+      "last_modified": "Wed, 02 Dec 2026 07:49:21 GMT"
     }
   ]
 }
