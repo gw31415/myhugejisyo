@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 from collections import Counter
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
@@ -211,7 +212,8 @@ class ConversionTests(unittest.TestCase):
             return Response(self.archive({'data/raw/jmdict/notice-0.txt': b'terms', 'data/raw/jmdict/receipt.json': json.dumps(receipt).encode(),
                                           'data/raw/jmdict/source': content, 'data/raw/jmnedict/source': b'names'}))
         source = dict(id='jmdict', url=url, version='today', notices=[])
-        with tempfile.TemporaryDirectory() as d, patch.object(jisyo, 'CACHE', Path(d)), patch.object(jisyo.time, 'sleep'):
+        with tempfile.TemporaryDirectory() as d, patch.object(jisyo, 'CACHE', Path(d)), patch.object(jisyo.time, 'sleep'), \
+                redirect_stdout(io.StringIO()):  # its ::warning:: is not one of the run
             with patch.object(jisyo, 'request', side_effect=partial(request, days=20)):
                 self.assertEqual(jisyo.download(dict(source), refresh=True)['version'], 'old snapshot')
                 self.assertEqual((Path(d)/'jmdict/source').read_bytes(), b'dictionary')
