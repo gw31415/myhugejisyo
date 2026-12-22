@@ -2,6 +2,8 @@
 import io
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -93,6 +95,14 @@ class ReleaseTests(unittest.TestCase):
             # CC-BY(-SA) profiles neither rank with nor ship Mozc or Clickstream; GPL profiles archive all eleven files.
             self.assertEqual(used, set(ranking) if LICENSES[profile] == 'GPL-3.0-only' else set(), profile)
         self.assertEqual(set(release.PROFILES['edrdg'] + release.PROFILES['medical']) & set(ranking), set())
+
+    def test_archived_python_sources_run_on_their_own(self):
+        import release
+        with tempfile.TemporaryDirectory() as temp:
+            for name in release.PYTHON_SOURCES:
+                shutil.copy2(release.ROOT/name, temp)
+            subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import jisyo', temp],
+                           cwd=temp, check=True)
 
     def test_release_identity_rejects_unsafe_tag(self):
         with self.assertRaises(ValueError):

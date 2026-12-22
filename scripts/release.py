@@ -31,6 +31,8 @@ PROFILES = {
     'medical': ['jmed'],
 }
 PROFILES['all'] = PROFILES['core'] + ['jawiki', 'jmdict', 'jmnedict', 'jmed']
+# jisyo.py imports the modules beside it, so the source archive needs all of them.
+PYTHON_SOURCES = sorted(path.name for path in ROOT.glob('*.py'))
 DOCUMENTS = ['LICENSES', 'LICENSING.md', 'THIRD_PARTY_NOTICES.md', 'CHANGES.md',
              'SOURCES.md', 'RELEASE.json', 'BUILD.md', 'UPSTREAM_NOTICES', 'third_party']
 
@@ -66,7 +68,7 @@ def archive_sources(output, sources, stage, profiles):
             copy_path(jisyo.CACHE/source['id']/notice['file'], folder/notice['file'])
         jisyo.write_json(folder/'receipt.json', source)
     jisyo.write_json(stage/'sources.lock.json', dict(schema_version=1, sources=archive_lock))
-    for name in ['jisyo.py', 'src', 'tests', 'Cargo.toml', 'Cargo.lock', 'README.md', 'LICENSE', 'scripts', '.github']:
+    for name in PYTHON_SOURCES + ['src', 'tests', 'Cargo.toml', 'Cargo.lock', 'README.md', 'LICENSE', 'scripts', '.github']:
         copy_path(ROOT/name, stage/name)
     copy_path(ROOT/'data/import-report.json', stage/'data/import-report.json')
     for profile in profiles:

@@ -40,7 +40,8 @@ def verify_archive(path):
                 if name in files and files[name] != checksum:
                     raise ValueError(f'Output does not match release: {name}')
         if path.name == 'dictionary-sources.tar.gz':
-            for required in ['Cargo.lock', '.cargo/config.toml', 'scripts/rebuild.py', 'jisyo.py', 'provenance.tsv']:
+            for required in ['Cargo.lock', '.cargo/config.toml', 'scripts/rebuild.py', 'jisyo.py', 'sources.py',
+                             'readers.py', 'store.py', 'ranking.py', 'export.py', 'provenance.tsv']:
                 if required not in files:
                     raise ValueError(f'Missing corresponding source: {required}')
             if files.get('LICENSE') != files.get('LICENSES/GPL-3.0.txt'):
