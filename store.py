@@ -9,6 +9,7 @@ from collections import Counter
 from contextlib import closing
 from operator import itemgetter
 from pathlib import Path
+from collections.abc import Iterable
 
 import parallel
 from readers import GENERATED, READING_SEPARATORS, normalize, rows, skk_key, supported
@@ -189,10 +190,10 @@ def ingest(sources, *, db=DB, root=ROOT, rows=rows):
         raise
 
 
-def selection(ids, db=DB):
+def selection(ids: Iterable[str] | None, db=DB):
     if not db.exists():
         raise ValueError('Run ingest first')
-    con = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+    con = sqlite3.connect(db.absolute().as_uri() + '?mode=ro', uri=True)
     sources = [json.loads(row[0]) for row in con.execute('SELECT metadata FROM sources ORDER BY id')]
     selected = set(ids) if ids else {s['id'] for s in sources}
     unknown = selected - {s['id'] for s in sources}

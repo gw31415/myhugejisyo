@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 import zipfile
 import jisyo
 import sources
+import store
 
 
 class Response(io.BytesIO):
@@ -24,6 +25,21 @@ class Response(io.BytesIO):
 
 
 class ConversionTests(unittest.TestCase):
+    def test_selection_opens_literal_database_path_read_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'terms#1%20.sqlite'
+            db = sqlite3.connect(path)
+            try:
+                _ = db.execute('CREATE TABLE sources (id TEXT, metadata TEXT)')
+            finally:
+                db.close()
+            con, *_ = store.selection([], path)
+            try:
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'readonly'):
+                    _ = con.execute('CREATE TABLE unexpected (id TEXT)')
+            finally:
+                con.close()
+
     def test_reading_normalized_surface_preserved(self):
         self.assertEqual(jisyo.normalize(' ｳﾞｨｰＲ '), 'ゔぃーr')
         self.assertTrue(jisyo.supported('ゔぁーai'))
