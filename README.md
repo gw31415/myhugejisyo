@@ -57,7 +57,7 @@ SKK辞書とMozcは `fetch --update` でそれぞれmasterの最新コミット�
 
 JMED-DICT miniは、配布元がアンケートへの回答後にだけダウンロード先を示す形に変わり、自動では取得できません。そのため `fetch --update` でも更新せず、最後に原本から作ったRelease（`dict-46834464413-1`）の読み・表記TSVと原告知を、ハッシュを固定して使います。原本ZIPのハッシュは `materialized_from` に残します。新しい版が出たときは、手で取得したZIPから作り直して `sources.py` の `JMED_ARCHIVE` と各ハッシュを差し替えます。
 
-JMdict・JMnedictの配布元に再試行してもつながらないときは、最新のReleaseに入っている元データを使って続けます。取得から30日を過ぎたものは使わず失敗します。使った版と取得日はロックと `SOURCES.md` に残り、Actionsの実行結果には警告が出ます。
+JMdict・JMnedictの配布元に再試行してもつながらないときは、最新のReleaseに入っている元データを使って続けます。取得から60日を過ぎたものは使わず失敗します。使った版と取得日はロックと `SOURCES.md` に残り、Actionsの実行結果には警告が出ます。
 
 GitHub APIは環境変数 `GITHUB_TOKEN` があれば認証して呼びます（未認証の上限はIPアドレスごとに毎時60回で、Actionsのrunnerでは他の利用者と共有になるため）。トークンは `api.github.com` 以外へ送りません。
 
@@ -221,7 +221,7 @@ python3 scripts/release.py --output dist/release-next --tag dict-example --modif
 1. `main`へpushすると、テストと辞書生成が自動実行され、辞書の全検証成功後にReleaseを公開します。
 2. 手動実行も可能です。Actionsの「Build and release dictionaries」で `publish=false` を選ぶと公開せず生成物を確認できます。
 3. `publish=true` で実行すると、全成果物をdraft Releaseへアップロードし、成功後に公開してLatestに指定します。
-4. 毎週の自動公開には、Repository Settings → Secrets and variables → Actions → Variables に `PUBLISH_DICTIONARIES=true` を設定します。未設定でも毎週の生成・7日保持のActions artifact保存は行いますが、Releaseの公開はしません。
+4. 毎週の自動公開には、Repository Settings → Secrets and variables → Actions → Variables に `PUBLISH_DICTIONARIES=true` を設定します。最新のReleaseと比べて、4種類のどれかで語彙か候補順が変わったときだけ、新しいReleaseを公開します（生成日時やタグの違いは数えません）。未設定でも毎週の生成・7日保持のActions artifact保存は行いますが、Releaseの公開はしません。
 
 カスタムPATは不要で、標準の `GITHUB_TOKEN` を公開jobだけ `contents: write` にします。組織のポリシー等が書き込みを制限している場合はそちらの設定も必要です。PR用のCIはテストのみで、外部データの取得やRelease作成を行いません。ActionsはコミットSHAで固定しています。
 

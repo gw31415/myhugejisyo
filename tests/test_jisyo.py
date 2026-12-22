@@ -221,7 +221,7 @@ class ConversionTests(unittest.TestCase):
                     jisyo.download(dict(source, id='skk-l'), refresh=True)
                 with self.assertRaisesRegex(RuntimeError, 'timed out$'):  # nor is a locked version replaced
                     jisyo.download(dict(source, sha256='0' * 64))
-            for changed in [dict(days=31), dict(days=20, content=b'damaged')]:
+            for changed in [dict(days=61), dict(days=20, content=b'damaged')]:
                 with patch.object(jisyo, 'request', side_effect=partial(request, **changed)):
                     with self.assertRaisesRegex(RuntimeError, 'timed out; no usable release copy'):
                         jisyo.download(dict(source), refresh=True)

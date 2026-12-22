@@ -8,9 +8,12 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock
+import urllib.error
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
 from release_metadata import LICENSES, archive_directory, release_identity, skk_headers
 from verify_release import REQUIRED, verify_archive
+import changed
 import jisyo
 
 
@@ -103,6 +106,21 @@ class ReleaseTests(unittest.TestCase):
                 shutil.copy2(release.ROOT/name, temp)
             subprocess.run([sys.executable, '-I', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import jisyo', temp],
                            cwd=temp, check=True)
+
+    def test_only_changed_dictionaries_count_as_a_change(self):
+        def info(tag, **profiles):
+            return dict(tag=tag, generated_at=tag, profiles={name: dict(tsv_sha256=tsv, skk_tsv_sha256=skk, dictionary_sha256={'file': tag})
+                                                             for name, (tsv, skk) in profiles.items()})
+
+        def against(latest, prepared):
+            return changed.changed(prepared, request=Mock(return_value=io.BytesIO(json.dumps(latest).encode())))
+        published = info('dict-1', all=('a', 'b'), medical=('c', 'd'))
+        self.assertFalse(against(published, info('dict-2', all=('a', 'b'), medical=('c', 'd'))))  # another tag, date and header
+        self.assertTrue(against(published, info('dict-2', all=('a', 'B'), medical=('c', 'd'))))  # the candidate order
+        self.assertTrue(against(published, info('dict-2', all=('a', 'b'), medical=('C', 'd'))))
+        self.assertTrue(against(published, info('dict-2', all=('a', 'b'))))
+        missing = urllib.error.HTTPError('https://example.invalid/', 404, 'Not Found', {}, None)
+        self.assertTrue(changed.changed(published, request=Mock(side_effect=missing)))
 
     def test_release_identity_rejects_unsafe_tag(self):
         with self.assertRaises(ValueError):

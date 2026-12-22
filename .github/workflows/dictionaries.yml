@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       release_tag: ${{ steps.identity.outputs.tag }}
+      changed: ${{ steps.compare.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,6 +62,9 @@ jobs:
       - name: Check asset hashes
         working-directory: dist/release
         run: sha256sum --check SHA256SUMS
+      - name: Compare the dictionaries with the latest release
+        id: compare
+        run: python3 scripts/changed.py >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dictionaries
@@ -74,7 +78,7 @@ jobs:
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && inputs.publish) ||
-       (github.event_name == 'schedule' && vars.PUBLISH_DICTIONARIES == 'true'))
+       (github.event_name == 'schedule' && vars.PUBLISH_DICTIONARIES == 'true' && needs.build.outputs.changed == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

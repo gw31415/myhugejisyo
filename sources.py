@@ -27,7 +27,7 @@ JMED_ORIGIN = dict(url='https://sociocom.naist.jp/download/jmed-dict-mini/', for
                    sha256='2784c46993085e44eb31cefe1517b3bd3c3754022b9a7389032d6b60299cff7e', fetched_at='2026-12-02T07:40:07.181014+00:00')
 # edrdg.org is unreachable for hours at a time; these sources may then reuse the latest release's copy, up to this age.
 RELEASE_COPY = {'jmdict', 'jmnedict'}
-RELEASE_COPY_MAX_AGE = timedelta(days=30)
+RELEASE_COPY_MAX_AGE = timedelta(days=60)  # a week with no change publishes nothing, so a good copy may be some weeks old
 
 
 # Seconds to wait before each retry of a failed download; upstream hosts (edrdg.org) drop connections for minutes at a time.
