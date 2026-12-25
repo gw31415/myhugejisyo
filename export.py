@@ -17,7 +17,7 @@ from ranking import (
     ranking_costs,
     ranking_ids,
 )
-from readers import CONCAT, GENERATED, katakana, skk_key
+from readers import CONCAT, GENERATED, OKURI_KEY, katakana, skk_key
 from sources import CACHE, DB, digest, write_json
 from store import selection
 
@@ -143,16 +143,20 @@ def joins_previous(char):
 
 # SKK keys spelled in hiragana (and the long vowel mark) only, the keys whose kana spellings SKK types without conversion.
 KANA_KEY = re.compile('[ぁ-ゖー]+')
+# Characters a plain candidate cannot hold.
+UNSAFE_CANDIDATE = re.compile(r'[/;\[\]]')
 
 
-def kana_spelling(kind, key, value):
-    """The candidate is the key itself in hiragana, or (okuri-nasi) the key turned into katakana character by character
+def kana_spellings(kind, key):
+    """Candidates that are the key itself in hiragana, or (okuri-nasi) the key turned into katakana character by character
     (こーひー -> コーヒー). SKK enters both without the dictionary: confirm the hiragana, or q for katakana. Spellings that differ
     from the key (ばいおりん -> ヴァイオリン, small kana or long vowels), kanji and hiragana-katakana mixes (あんパン) stay.
     Okuri-ari: only a hiragana stem (あるk -> ある) gives the plain kana word; a katakana stem with hiragana okurigana
     (ばずr -> バズ + る) is a mix SKK cannot type in one mode, so it stays."""
     stem = key[:-1] if kind == 'ari' else key
-    return bool(KANA_KEY.fullmatch(stem)) and (value == stem or kind == 'nasi' and value == katakana(stem))
+    if not KANA_KEY.fullmatch(stem):
+        return ()
+    return (stem, katakana(stem)) if kind == 'nasi' else (stem,)
 
 
 def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
@@ -166,11 +170,11 @@ def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
     size = 0
     # Keys end at the first space, so '/', '[' and '#' are fine in them (SKK-JISYO.L has '/', '[[' and the numeric '#ばん').
     def valid_key(kind, key):
-        return skk_key(key) and bool(re.search('[ぁ-ゖー][a-z]$', key)) == (kind == 'ari')
+        return skk_key(key) and bool(OKURI_KEY.search(key)) == (kind == 'ari')
     # '#' in a candidate is a number field (#1) of a numeric entry, so it is kept only under a key with '#'.
-    def valid_candidate(key, value):
-        return (value and ('#' in key or '#' not in value) and not joins_previous(value[0])
-                and (CONCAT.fullmatch(value) or not any(c in value for c in '/;[]') and not value.startswith('(')))
+    def valid_candidate(numeric, value):
+        return (value and (numeric or '#' not in value) and not joins_previous(value[0])
+                and (CONCAT.fullmatch(value) or not UNSAFE_CANDIDATE.search(value) and not value.startswith('(')))
     try:
         with open(tsv, encoding='utf-8') as source, tmp.open('w', encoding='utf-8', newline='\n') as dest:
             dest.write(';; -*- mode: fundamental; coding: utf-8 -*-\n'
@@ -195,11 +199,12 @@ def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
                     candidates = []
                     size = len(key)
                     previous = kind, key
-                if not valid_key(kind, key):
+                    usable, numeric, spellings = valid_key(kind, key), '#' in key, kana_spellings(kind, key)
+                if not usable:
                     stats['unsupported_key_pairs'] += 1
-                elif not valid_candidate(key, value):
+                elif not valid_candidate(numeric, value):
                     stats['unsafe_candidate_pairs'] += 1
-                elif kana_spelling(kind, key, value):
+                elif value in spellings:
                     stats['kana_spelling_pairs'] += 1
                 elif value in candidates:
                     stats['duplicate_pairs'] += 1

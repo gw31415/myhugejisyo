@@ -8,6 +8,7 @@ use std::{
     error::Error,
     fs,
     io::{BufRead, BufReader},
+    panic, thread,
     time::Instant,
 };
 
@@ -41,7 +42,26 @@ fn verify(
     dict: &CompactDictionary,
     expected: &HashMap<String, Vec<String>>,
 ) -> Result<(), Box<dyn Error>> {
-    for (key, values) in expected {
+    let entries: Vec<_> = expected.iter().collect();
+    let threads = thread::available_parallelism().map_or(1, |n| n.get());
+    thread::scope(|scope| -> Result<(), Box<dyn Error>> {
+        let handles: Vec<_> = entries
+            .chunks(entries.len().div_ceil(threads).max(1))
+            .map(|chunk| scope.spawn(move || verify_entries(dict, chunk)))
+            .collect();
+        for handle in handles {
+            if let Err(error) = handle.join().unwrap_or_else(|e| panic::resume_unwind(e)) {
+                return Err(error);
+            }
+        }
+        Ok(())
+    })
+}
+fn verify_entries(
+    dict: &CompactDictionary,
+    entries: &[(&String, &Vec<String>)],
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    for &(key, values) in entries {
         let key16 = key.encode_utf16().collect();
         let mut actual: Vec<String> = dict
             .search(&key16)

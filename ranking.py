@@ -151,6 +151,10 @@ def candidate_rows(rows, mozc=None, clicks=None, key=None, elsewhere=None):
 
 def nasi_candidates(key, rows, skk_sources=(), mozc=None, clicks=None, elsewhere=None):
     """Candidates of one okuri-nasi key in output order; rows, mozc, clicks and elsewhere as for candidate_rows."""
+    rows = list(rows)
+    # Most keys have one candidate, which needs no costs.
+    if len({row[0] for row in rows}) == 1:
+        return [rows[0][0]]
     by_surface = candidate_rows(rows, mozc, clicks, key, elsewhere)
     return sorted(by_surface, key=lambda s: candidate_order(key, s, by_surface[s], skk_sources))
 

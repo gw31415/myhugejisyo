@@ -17,6 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import jisyo
+import parallel
 from release_metadata import LICENSES, archive_directory, release_identity, skk_headers, write_documents
 from verify_release import verify_archive
 
@@ -89,6 +90,65 @@ def archive_sources(output, sources, stage, profiles):
     (stage/'.cargo').mkdir()
     (stage/'.cargo/config.toml').write_text(config)
     archive_directory(stage, output/'dictionary-sources.tar.gz')
+    verify_archive(output/'dictionary-sources.tar.gz')
+
+
+def binary_name(profile):
+    return 'migemo-compact-dict' + ('' if profile == 'all' else '-' + profile)
+
+
+def skk_name(profile):
+    return 'SKK-JISYO.myhugejisyo' + ('' if profile == 'all' else '-' + profile) + '.utf8'
+
+
+def update_manifest(path, info, profile):
+    manifest_path = Path(str(path)+'.manifest.json')
+    manifest = json.loads(manifest_path.read_text())
+    manifest.update(release=info['tag'], generated_at=info['generated_at'],
+                    modified_by=info['modifier'], license=LICENSES[profile], profile=profile,
+                    corresponding_source_url=info['corresponding_source_url'],
+                    changes='CHANGES.md', attribution='THIRD_PARTY_NOTICES.md and UPSTREAM_NOTICES/')
+    jisyo.write_json(manifest_path, manifest)
+    return manifest
+
+
+def build_migemo(output, profile, info):
+    """RustMigemo dictionary of one profile."""
+    tsv, binary = output/(profile+'.tsv'), output/binary_name(profile)
+    jisyo.export(PROFILES[profile], tsv)
+    manifest = update_manifest(tsv, info, profile)
+    run(str(ROOT/'target/release/myhugejisyo'), 'build', str(tsv), str(binary))
+    binary_manifest = dict(manifest, binary_sha256=jisyo.digest(binary), binary_bytes=binary.stat().st_size,
+                           verification='every exported pair round-tripped through RustMigemo')
+    jisyo.write_json(str(binary)+'.manifest.json', binary_manifest)
+    return dict(reading_surface_pairs=manifest['pairs'], tsv_sha256=jisyo.digest(tsv), sha256=jisyo.digest(binary))
+
+
+def build_skk(output, profile, info):
+    """SKK dictionary of one profile."""
+    skk_tsv, skk = output/(profile+'.skk.tsv'), output/skk_name(profile)
+    jisyo.export_skk_tsv(PROFILES[profile], skk_tsv)
+    update_manifest(skk_tsv, info, profile)
+    skk_manifest = jisyo.export_skk(skk_tsv, skk, skk_headers(info, profile))
+    return dict(skk=skk_manifest['skk'], skk_tsv_sha256=jisyo.digest(skk_tsv), sha256=jisyo.digest(skk))
+
+
+def bundle_profile(output, stage, profile, dictionaries):
+    """Dictionaries, editable TSV and documents of one profile."""
+    with tempfile.TemporaryDirectory(prefix='myhugejisyo-bundle-') as bundle_temp:
+        bundle = Path(bundle_temp)
+        for name in DOCUMENTS:
+            copy_path(stage/name, bundle/name)
+        license_path = ROOT/'LICENSE' if LICENSES[profile] == 'GPL-3.0-only' else ROOT/'LICENSES'/(LICENSES[profile]+'.txt')
+        copy_path(license_path, bundle/'LICENSE')
+        for name in dictionaries:
+            copy_path(output/name, bundle/name)
+            copy_path(output/(name+'.manifest.json'), bundle/(name+'.manifest.json'))
+        for name in [profile+'.tsv', profile+'.tsv.manifest.json']:
+            copy_path(output/name, bundle/name)
+        archive = output/(profile+'-dictionaries.tar.gz')
+        archive_directory(bundle, archive)
+        verify_archive(archive)
 
 
 def package(output, profiles, repository, tag, modifier):
@@ -124,48 +184,19 @@ def package(output, profiles, repository, tag, modifier):
             if record['file'] == 'LICENSE':
                 record['file'] = 'LICENSES/GPL-3.0.txt'
         jisyo.write_json(stage/'LICENSES/manifest.json', license_manifest)
+        builds = [(build, profile) for profile in sorted(profiles, key=lambda p: -len(PROFILES[p])) for build in (build_skk, build_migemo)]
+        results = dict(zip(builds, parallel.run([(build, output, profile, info) for build, profile in builds])))
         for profile in profiles:
-            suffix = '' if profile == 'all' else '-' + profile
-            binary = output/('migemo-compact-dict'+suffix)
-            skk = output/('SKK-JISYO.myhugejisyo'+suffix+'.utf8')
-            tsv = output/(profile+'.tsv')
-            skk_tsv = output/(profile+'.skk.tsv')
-            jisyo.export(PROFILES[profile], tsv)
-            jisyo.export_skk_tsv(PROFILES[profile], skk_tsv)
-            for path in [tsv, skk_tsv]:
-                manifest_path = Path(str(path)+'.manifest.json')
-                manifest = json.loads(manifest_path.read_text())
-                manifest.update(release=info['tag'], generated_at=info['generated_at'],
-                                modified_by=info['modifier'], license=LICENSES[profile], profile=profile,
-                                corresponding_source_url=info['corresponding_source_url'],
-                                changes='CHANGES.md', attribution='THIRD_PARTY_NOTICES.md and UPSTREAM_NOTICES/')
-                jisyo.write_json(manifest_path, manifest)
-            manifest = json.loads(Path(str(tsv)+'.manifest.json').read_text())
-            run(str(ROOT/'target/release/myhugejisyo'), 'build', str(tsv), str(binary))
-            skk_manifest = jisyo.export_skk(skk_tsv, skk, skk_headers(info, profile))
-            binary_manifest = dict(manifest, binary_sha256=jisyo.digest(binary), binary_bytes=binary.stat().st_size,
-                                   verification='every exported pair round-tripped through RustMigemo')
-            jisyo.write_json(str(binary)+'.manifest.json', binary_manifest)
-            copy_path(Path(str(tsv)+'.notices'), stage/'UPSTREAM_NOTICES')
+            migemo, skk = results[build_migemo, profile], results[build_skk, profile]
+            copy_path(output/(profile+'.tsv.notices'), stage/'UPSTREAM_NOTICES')
             info['profiles'][profile] = dict(license=LICENSES[profile], source_ids=PROFILES[profile],
-                reading_surface_pairs=manifest['pairs'], skk=skk_manifest['skk'],
-                tsv_sha256=jisyo.digest(tsv), skk_tsv_sha256=jisyo.digest(skk_tsv),
-                dictionary_sha256={binary.name: jisyo.digest(binary), skk.name: jisyo.digest(skk)})
+                reading_surface_pairs=migemo['reading_surface_pairs'], skk=skk['skk'],
+                tsv_sha256=migemo['tsv_sha256'], skk_tsv_sha256=skk['skk_tsv_sha256'],
+                dictionary_sha256={binary_name(profile): migemo['sha256'], skk_name(profile): skk['sha256']})
         write_documents(stage, ROOT, info, sources)
-        for profile in profiles:
-            with tempfile.TemporaryDirectory(prefix='myhugejisyo-bundle-') as bundle_temp:
-                bundle = Path(bundle_temp)
-                for name in DOCUMENTS:
-                    copy_path(stage/name, bundle/name)
-                license_path = ROOT/'LICENSE' if LICENSES[profile] == 'GPL-3.0-only' else ROOT/'LICENSES'/(LICENSES[profile]+'.txt')
-                copy_path(license_path, bundle/'LICENSE')
-                for name in info['profiles'][profile]['dictionary_sha256']:
-                    copy_path(output/name, bundle/name)
-                    copy_path(output/(name+'.manifest.json'), bundle/(name+'.manifest.json'))
-                for name in [profile+'.tsv', profile+'.tsv.manifest.json']:
-                    copy_path(output/name, bundle/name)
-                archive_directory(bundle, output/(profile+'-dictionaries.tar.gz'))
-        archive_sources(output, sources, stage, profiles)
+        parallel.run([(archive_sources, output, sources, stage, profiles)]
+                     + [(bundle_profile, output, stage, profile, list(info['profiles'][profile]['dictionary_sha256']))
+                        for profile in profiles])
         for name in ['RELEASE_NOTES.md', 'CHANGES.md', 'SOURCES.md', 'RELEASE.json']:
             copy_path(stage/name, output/name)
     jisyo.write_json(output/'sources.lock.json', dict(schema_version=1, sources=sources))
@@ -175,8 +206,6 @@ def package(output, profiles, repository, tag, modifier):
             (output/name).unlink()
             (output/(name+'.manifest.json')).unlink()
             shutil.rmtree(output/(name+'.notices'))
-    for archive in sorted(output.glob('*.tar.gz')):
-        verify_archive(archive)
     files = sorted(p for p in output.iterdir() if p.is_file())
     for path in files:
         if not path.stat().st_size or path.stat().st_size >= 2*1024**3:

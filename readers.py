@@ -18,6 +18,15 @@ KATAKANA, KANA = re.compile('[ァ-ヺー・ヽヾ]+'), re.compile('[ぁ-ゖァ-�
 KANA_CHAR = re.compile('[ぁ-ゖァ-ヺーゝゞヽヾ]')
 READING_SEPARATORS = str.maketrans('', '', '・、。「」【】')
 NS = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+# Per-row work of ingest and export: translate tables and precompiled patterns instead of per-character Python loops.
+TO_HIRAGANA = {code: code - 0x60 for code in range(ord('ァ'), ord('ヶ') + 1)}
+TO_KATAKANA = {code: code + 0x60 for code in range(ord('ぁ'), ord('ゖ') + 1)}
+SUPPORTED = re.compile('[ -~ぁ-ゖー]+')
+# Whitespace (\s matches what str.isspace accepts), Cc and Cs.
+NOT_IN_SKK_KEY = re.compile(r'[\s\x00-\x1f\x7f-\x9f\ud800-\udfff]')
+OKURI_KEY = re.compile('[ぁ-ゖー][a-z]$')
+UNICODE_ESCAPE = re.compile(r'\\u([0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})')
+STEM_READING, KANA_RUN = re.compile('[ぁ-ゖー]+'), re.compile('([ぁ-ゖァ-ヺーゝゞヽヾ]+)')
 # kind: SKK okuri-nasi/okuri-ari; scope: all, skk-only or migemo-only; cost: Sudachi; pri: JMdict priority tags;
 # inf: JMdict ke_inf/re_inf codes; confidence: 'rule-generated' for okuri-ari entries derived by OKURI rules below.
 Entry = namedtuple('Entry', 'reading surface pos kind scope cost pri inf confidence',
@@ -54,8 +63,7 @@ OKURI_EXCLUDED = {'サ行変格', '下一段-タ行', '上一段-ハ行', 'vs-c'
 
 
 def normalize(reading: str):
-    reading = unicodedata.normalize('NFKC', reading.strip()).lower()
-    return ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in reading)
+    return unicodedata.normalize('NFKC', reading.strip()).lower().translate(TO_HIRAGANA)
 
 
 def search_key(reading: str):
@@ -63,7 +71,7 @@ def search_key(reading: str):
 
 
 def supported(reading: str):
-    return bool(reading) and all(' ' <= c <= '~' or 'ぁ' <= c <= 'ゖ' or c == 'ー' for c in reading)
+    return SUPPORTED.fullmatch(reading) is not None
 
 
 # (concat "...") of string literals only: what SKK dictionaries write for text with '/' or ';' (escaped as \057, \073).
@@ -80,7 +88,7 @@ def concat(text: str):
 
 def skk_key(key: str):
     """A key an SKK dictionary line can hold: no whitespace or control characters, not a ';' comment."""
-    return bool(key) and not key.startswith(';') and not any(c.isspace() or unicodedata.category(c) in ('Cc', 'Cs') for c in key)
+    return bool(key) and not key.startswith(';') and not NOT_IN_SKK_KEY.search(key)
 
 
 def parse_skk(stream: Iterable[str], stats: Counter[str]) -> Iterator[Entry]:
@@ -97,10 +105,10 @@ def parse_skk(stream: Iterable[str], stats: Counter[str]) -> Iterator[Entry]:
             stats['skk_malformed_entry'] += 1
             continue
         # Okuri keys belong to the okuri-ari section.
-        if not okuri and re.search('[ぁ-ゖー][a-z]$', key):
+        if not okuri and OKURI_KEY.search(key):
             stats['skk_misplaced_okuri_entry'] += 1
             continue
-        if okuri and not re.search('[ぁ-ゖー][a-z]$', key):
+        if okuri and not OKURI_KEY.search(key):
             stats['skk_malformed_entry'] += 1
             continue
         if okuri:
@@ -236,16 +244,17 @@ def xlsx_rows(data: bytes) -> Iterator[dict[str, str]]:
 
 def unescape_sudachi(text: str):
     # Same Unicode escape grammar as upstream CsvLexicon.unescape.
-    return re.sub(r'\\u([0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})',
-                  lambda m: chr(int(m[1].strip('{}'), 16)), text)
+    if '\\' not in text:
+        return text
+    return UNICODE_ESCAPE.sub(lambda m: chr(int(m[1].strip('{}'), 16)), text)
 
 
 def hiragana(text: str):
-    return ''.join(chr(ord(c) - 0x60) if 'ァ' <= c <= 'ヶ' else c for c in text)
+    return text.translate(TO_HIRAGANA)
 
 
 def katakana(text: str):
-    return ''.join(chr(ord(c) + 0x60) if 'ぁ' <= c <= 'ゖ' else c for c in text)
+    return text.translate(TO_KATAKANA)
 
 
 def okuri_split(surface: str, reading: str):
@@ -256,11 +265,11 @@ def okuri_split(surface: str, reading: str):
         i -= 1
     stem, okurigana, reading = surface[:i], hiragana(surface[i:]), hiragana(reading)
     if (not stem or not okurigana or unicodedata.category(stem[-1]) not in ('Lo', 'Lm') or KANA_CHAR.fullmatch(stem[0])
-            or not reading.endswith(okurigana) or not re.fullmatch('[ぁ-ゖー]+', reading[:-len(okurigana)])):
+            or not reading.endswith(okurigana) or not STEM_READING.fullmatch(reading[:-len(okurigana)])):
         return None
     stem_reading = reading[:-len(okurigana)]
     # Kana inside the stem (取り扱) must appear in its reading: kanji runs match one or more kana.
-    parts = re.split('([ぁ-ゖァ-ヺーゝゞヽヾ]+)', stem)
+    parts = KANA_RUN.split(stem)
     if len(parts) > 1 and not re.fullmatch(''.join(re.escape(hiragana(p)) if i % 2 else '.+' for i, p in enumerate(parts) if p),
                                            stem_reading):
         return None
