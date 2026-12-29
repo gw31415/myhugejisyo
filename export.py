@@ -147,16 +147,19 @@ KANA_KEY = re.compile('[ぁ-ゖー]+')
 UNSAFE_CANDIDATE = re.compile(r'[/;\[\]]')
 
 
-def kana_spellings(kind, key):
+def is_kana_spelling(kind, key, value):
     """Candidates that are the key itself in hiragana, or (okuri-nasi) the key turned into katakana character by character
     (こーひー -> コーヒー). SKK enters both without the dictionary: confirm the hiragana, or q for katakana. Spellings that differ
     from the key (ばいおりん -> ヴァイオリン, small kana or long vowels), kanji and hiragana-katakana mixes (あんパン) stay.
     Okuri-ari: only a hiragana stem (あるk -> ある) gives the plain kana word; a katakana stem with hiragana okurigana
     (ばずr -> バズ + る) is a mix SKK cannot type in one mode, so it stays."""
     stem = key[:-1] if kind == 'ari' else key
-    if not KANA_KEY.fullmatch(stem):
-        return ()
-    return (stem, katakana(stem)) if kind == 'nasi' else (stem,)
+    if len(value) != len(stem):
+        return False
+    if value == stem:
+        return bool(KANA_KEY.fullmatch(stem))
+    return (kind == 'nasi' and value == katakana(stem)
+            and bool(KANA_KEY.fullmatch(stem)))
 
 
 def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
@@ -166,7 +169,7 @@ def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
     tmp = output.with_suffix(output.suffix + '.tmp')
     stats = Counter()
     previous = None
-    candidates = []
+    candidates = {}
     size = 0
     # Keys end at the first space, so '/', '[' and '#' are fine in them (SKK-JISYO.L has '/', '[[' and the numeric '#ばん').
     def valid_key(kind, key):
@@ -196,15 +199,15 @@ def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
                     flush()
                     if kind == 'nasi' and (not previous or previous[0] == 'ari'):
                         dest.write(';; okuri-nasi entries.\n')
-                    candidates = []
+                    candidates = {}
                     size = len(key)
                     previous = kind, key
-                    usable, numeric, spellings = valid_key(kind, key), '#' in key, kana_spellings(kind, key)
+                    usable, numeric = valid_key(kind, key), '#' in key
                 if not usable:
                     stats['unsupported_key_pairs'] += 1
                 elif not valid_candidate(numeric, value):
                     stats['unsafe_candidate_pairs'] += 1
-                elif value in spellings:
+                elif is_kana_spelling(kind, key, value):
                     stats['kana_spelling_pairs'] += 1
                 elif value in candidates:
                     stats['duplicate_pairs'] += 1
@@ -212,7 +215,7 @@ def export_skk(tsv, output, release_headers=(), *, limit=SKK_ENTRY_CHARS):
                     stats['overlong_entry_pairs'] += 1
                 else:
                     size += len(value) + 1
-                    candidates.append(value)
+                    candidates[value] = None
                     stats[kind + '_pairs'] += 1
             flush()
             if not previous or previous[0] == 'ari':

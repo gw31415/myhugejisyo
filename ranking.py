@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 import itertools
+from bisect import bisect_left
 
 from readers import GENERATED, IRREGULAR, KANA, KATAKANA, search_key
 
@@ -50,10 +51,12 @@ def pri_cost(pri):
 
 def interpolate(knots, x):
     """Piecewise-linear over (x, y) knots with ascending x, clamped outside."""
-    for (x0, y0), (x1, y1) in zip(knots, knots[1:]):
-        if x <= x1:
-            return round(y0 + (y1 - y0) * (max(x, x0) - x0) / (x1 - x0))
-    return knots[-1][1]
+    i = bisect_left(knots, (x,), lo=1)
+    if i == len(knots):
+        return knots[-1][1]
+    x0, y0 = knots[i - 1]
+    x1, y1 = knots[i]
+    return round(y0 + (y1 - y0) * (max(x, x0) - x0) / (x1 - x0))
 
 
 def mozc_cost(cost):
@@ -68,13 +71,13 @@ def click_cost(clicks):
 
 def signal_cost(surface, rows):
     """Pseudo-cost: Mozc cost when present, else sudachi-small cost or JMdict priority; None without such a signal."""
-    mozc = [mozc_cost(cost) for source, _, cost, *_ in rows if source == 'mozc' and plausible_mozc(surface, cost)]
+    mozc = [mozc_cost(row[2]) for row in rows if row[0] == 'mozc' and plausible_mozc(surface, row[2])]
     if mozc:
         return min(mozc)
-    signals = [pri_cost(pri) for source, _, _, pri, *_ in rows if source == 'jmdict' and pri]
+    signals = [pri_cost(row[3]) for row in rows if row[0] == 'jmdict' and row[3]]
     # Cost 0 marks irregular variants (ゐざる, たゝく), not frequent words; untagged katakana is shifted.
     shift = KATAKANA_SHIFT if not signals and KATAKANA.fullmatch(surface) else 0
-    signals += [cost + shift for source, _, cost, *_ in rows if source == 'sudachi-small' and cost]
+    signals += [row[2] + shift for row in rows if row[0] == 'sudachi-small' and row[2]]
     # Selected Mozc lacks the word (rows ('mozc', 0, None, None)): rarer than its other signals suggest.
     absent = MOZC_ABSENT_SHIFT if any(row[0] == 'mozc' for row in rows) else 0
     return min(signals) + absent if signals else None
@@ -92,7 +95,7 @@ def irregular(rows):
 
 def candidate_order(key, surface, rows, skk_sources=()):
     """Sort key of one candidate; rows: (source, rank, cost, pri[, irregular]) of every source providing it."""
-    ranks = [rank for source, rank, *_ in rows if source == 'skk-l']
+    ranks = [row[1] for row in rows if row[0] == 'skk-l']
     if ranks:
         return (0, min(ranks))
     cost, tie = signal_cost(surface, rows), (0, '', 0)
@@ -102,7 +105,7 @@ def candidate_order(key, surface, rows, skk_sources=()):
         # the other signals it is shifted when a selected Mozc lacks the word; hold-out vs SKK-JISYO.L (scripts/eval_order.py):
         # shift 0 0.6817 adjacent, 1500 0.6823, 3000 0.6825, 4500 0.6826, without Clickstream 0.6827; ordering of candidates
         # without other signal against held-out Mozc order: defaults only 0.5366, shift 0 0.5573, 3000 0.5531, 4500 0.5512.
-        clicks = next((n for source, _, n, *_ in rows if source == 'clickstream'), 0)
+        clicks = next((row[2] for row in rows if row[0] == 'clickstream'), 0)
         if clicks:
             cost = min(cost, click_cost(clicks) + (MOZC_ABSENT_SHIFT if any(row[0] == 'mozc' for row in rows) else 0))
         tie = (-clicks, source, rank if source in skk_sources else 0)

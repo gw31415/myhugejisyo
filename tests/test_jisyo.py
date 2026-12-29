@@ -150,13 +150,14 @@ class ConversionTests(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as d:
             tsv = Path(d)/'input.tsv'
-            tsv.write_text(''.join('nasi\tきごう\t'+v+'\n' for v in ['記号', '揮毫', '〆', '機構']) + 'nasi\tけんさく\t検索\n', encoding='utf-8')
+            tsv.write_text(''.join('nasi\tきごう\t'+v+'\n' for v in ['記号', '揮毫', '記号', '〆', '機構']) + 'nasi\tけんさく\t検索\n', encoding='utf-8')
             Path(str(tsv)+'.manifest.json').write_text(json.dumps({'sources': []}))
             out = Path(d)/'SKK-JISYO.test.utf8'
             with patch.object(jisyo, 'SKK_ENTRY_CHARS', 9):
                 manifest = jisyo.export_skk(tsv, out)
             self.assertEqual(out.read_text(encoding='utf-8').splitlines()[-2:], ['きごう /記号/揮毫/', 'けんさく /検索/'])
             self.assertEqual(manifest['skk']['overlong_entry_pairs'], 2)
+            self.assertEqual(manifest['skk']['duplicate_pairs'], 1)
 
     def test_skk_omits_kana_spellings_of_the_key(self):
         rows = [('ari', 'ばずr', 'バズ'), ('ari', 'あるk', '歩'), ('ari', 'あるk', 'ある'), ('ari', 'あるk', 'アル'),
